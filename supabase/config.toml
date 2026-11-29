@@ -1,0 +1,4 @@
+project_id = "fitness-tracker"
+
+[functions.nutrition-lookup]
+verify_jwt = true

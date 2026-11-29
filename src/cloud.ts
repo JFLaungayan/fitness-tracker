@@ -1,4 +1,4 @@
-import type { AppData, Plan, PlanExercise, Schedule, Session, SessionExercise, LogSet } from './lib'
+import type { AppData, FoodEntry, Plan, PlanExercise, Schedule, Session, SessionExercise, LogSet } from './lib'
 import { supabase } from './lib'
 
 function requireClient(){if(!supabase)throw new Error('Supabase is not configured.') ;return supabase}
@@ -6,22 +6,24 @@ function validId(value:string){return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}
 export function makeCloudIds(data:AppData):AppData {
  const map=new Map<string,string>(),get=(id:string)=>{if(!map.has(id))map.set(id,validId(id)?id:crypto.randomUUID());return map.get(id)!}
  const plans=data.plans.map(p=>({...p,id:get(p.id),exercises:p.exercises.map(e=>({...e,id:get(e.id)}))}))
- return {...data,plans,schedules:data.schedules.map(s=>({...s,id:get(s.id),planId:get(s.planId)})),sessions:data.sessions.map(s=>({...s,id:get(s.id),planId:s.planId?get(s.planId):null,exercises:s.exercises.map(e=>({...e,id:get(e.id),sets:e.sets.map(x=>({...x,id:get(x.id)}))}))}))}
+ return {...data,plans,schedules:data.schedules.map(s=>({...s,id:get(s.id),planId:get(s.planId)})),sessions:data.sessions.map(s=>({...s,id:get(s.id),planId:s.planId?get(s.planId):null,exercises:s.exercises.map(e=>({...e,id:get(e.id),sets:e.sets.map(x=>({...x,id:get(x.id)}))}))})),foods:(data.foods||[]).map(f=>({...f,id:get(f.id)}))}
 }
 function check(error:any){if(error)throw new Error(error.message||'Supabase request failed.')}
 
 export async function loadCloudData(userId:string):Promise<AppData>{
  const db=requireClient()
- const [plansResult,schedulesResult,sessionsResult]=await Promise.all([
+ const [plansResult,schedulesResult,sessionsResult,foodsResult]=await Promise.all([
   db.from('workout_plans').select('*,workout_plan_exercises(*)').eq('user_id',userId).order('created_at'),
   db.from('recurring_schedules').select('*').eq('user_id',userId),
-  db.from('workout_sessions').select('*,session_exercises(*,exercise_sets(*))').eq('user_id',userId).order('started_at',{ascending:false})
+  db.from('workout_sessions').select('*,session_exercises(*,exercise_sets(*))').eq('user_id',userId).order('started_at',{ascending:false}),
+  db.from('food_entries').select('*').eq('user_id',userId).order('logged_on',{ascending:false})
  ])
- check(plansResult.error);check(schedulesResult.error);check(sessionsResult.error)
+ check(plansResult.error);check(schedulesResult.error);check(sessionsResult.error);check(foodsResult.error)
  const plans:Plan[]=(plansResult.data||[]).map((p:any)=>({id:p.id,name:p.name,description:p.description||'',exercises:(p.workout_plan_exercises||[]).sort((a:any,b:any)=>a.sort_order-b.sort_order).map((e:any):PlanExercise=>({id:e.id,exerciseId:e.exercise_id||'',name:e.exercise_name_snapshot,muscle:e.muscle_group_snapshot||'',sets:e.target_sets,reps:e.target_reps_text||'',weight:e.target_weight===null?null:Number(e.target_weight),notes:e.notes||''}))}))
  const schedules:Schedule[]=(schedulesResult.data||[]).map((s:any)=>({id:s.id,planId:s.workout_plan_id,day:s.day_of_week,active:s.is_active}))
  const sessions:Session[]=(sessionsResult.data||[]).map((s:any)=>({id:s.id,userId:s.user_id,userName:'You',planId:s.workout_plan_id,name:s.plan_name_snapshot,date:String(s.started_at).slice(0,10),startedAt:s.started_at,finishedAt:s.finished_at,duration:s.duration_seconds||0,status:s.status,notes:s.notes||'',exercises:(s.session_exercises||[]).sort((a:any,b:any)=>a.sort_order-b.sort_order).map((e:any):SessionExercise=>({id:e.id,name:e.exercise_name_snapshot,muscle:e.muscle_group_snapshot||'',targetSets:e.target_sets_snapshot,targetReps:e.target_reps_snapshot||'',status:e.status,notes:e.notes||'',sets:(e.exercise_sets||[]).sort((a:any,b:any)=>a.set_number-b.set_number).map((x:any):LogSet=>({id:x.id,weight:x.weight===null?null:Number(x.weight),reps:x.repetitions,done:x.is_completed}))}))}))
- return {plans,schedules,sessions}
+ const foods:FoodEntry[]=(foodsResult.data||[]).map((f:any)=>({id:f.id,userId:f.user_id,date:f.logged_on,name:f.food_name,calories:Number(f.calories),protein:Number(f.protein_grams),carbs:Number(f.carbs_grams),fat:Number(f.fat_grams),grams:f.quantity_grams===null?null:Number(f.quantity_grams),sourceId:f.source_fdc_id===null?null:Number(f.source_fdc_id)}))
+ return {plans,schedules,sessions,foods}
 }
 
 let serial:Promise<void>=Promise.resolve()
@@ -58,4 +60,9 @@ async function saveSnapshot(userId:string,data:AppData){
  const oldPlans=await db.from('workout_plans').select('id').eq('user_id',userId);check(oldPlans.error)
  const livePlanIds=new Set(planIds),stalePlanIds=(oldPlans.data||[]).map((x:any)=>x.id).filter((id:string)=>!livePlanIds.has(id))
  if(stalePlanIds.length)check((await db.from('workout_plans').delete().in('id',stalePlanIds)).error)
+ const foodRows=(data.foods||[]).filter(f=>f.userId===userId).map(f=>({id:f.id,user_id:userId,logged_on:f.date,food_name:f.name,calories:f.calories,protein_grams:f.protein,carbs_grams:f.carbs,fat_grams:f.fat,quantity_grams:f.grams??null,source_fdc_id:f.sourceId??null}))
+ const oldFoods=await db.from('food_entries').select('id').eq('user_id',userId);check(oldFoods.error)
+ if(foodRows.length)check((await db.from('food_entries').upsert(foodRows)).error)
+ const liveFoodIds=new Set(foodRows.map(f=>f.id)),staleFoodIds=(oldFoods.data||[]).map((f:any)=>f.id).filter((id:string)=>!liveFoodIds.has(id))
+ if(staleFoodIds.length)check((await db.from('food_entries').delete().in('id',staleFoodIds)).error)
 }

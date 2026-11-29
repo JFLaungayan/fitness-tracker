@@ -1,5 +1,4 @@
--- Run with Supabase CLI: supabase db push. Disable public sign-ups in Auth settings;
--- create the two accounts through the Supabase dashboard or an admin invite.
+-- Run with Supabase CLI: supabase db push. Configure public sign-ups in Supabase Auth settings.
 create extension if not exists pgcrypto;
 
 create table public.profiles (
@@ -17,12 +16,6 @@ create table public.exercises (
 );
 create unique index exercises_shared_name_uq on public.exercises (lower(name)) where not is_custom;
 create index exercises_creator_idx on public.exercises(created_by) where is_custom;
-insert into public.exercises(name,primary_muscle_group,equipment) values
- ('Barbell Bench Press','Chest','Barbell'),('Incline Dumbbell Press','Chest','Dumbbell'),('Cable Fly','Chest','Cable'),('Push-up','Chest','Bodyweight'),
- ('Barbell Row','Back','Barbell'),('Lat Pulldown','Back','Cable'),('Pull-ups','Back','Bodyweight'),('Seated Cable Row','Back','Cable'),('Deadlift','Back','Barbell'),('Romanian Deadlift','Hamstrings','Barbell'),
- ('Overhead Press','Shoulders','Barbell'),('Lateral Raise','Shoulders','Dumbbell'),('Face Pull','Shoulders','Cable'),('Barbell Curl','Biceps','Barbell'),('Dumbbell Curl','Biceps','Dumbbell'),('Triceps Pushdown','Triceps','Cable'),('Skull Crushers','Triceps','Barbell'),
- ('Barbell Squat','Quadriceps','Barbell'),('Leg Press','Quadriceps','Machine'),('Leg Extension','Quadriceps','Machine'),('Leg Curl','Hamstrings','Machine'),('Hip Thrust','Glutes','Barbell'),('Calf Raise','Calves','Machine'),('Plank','Abdominals','Bodyweight'),('Hanging Leg Raise','Abdominals','Bodyweight'),('Farmer Carry','Forearms','Dumbbell'),('Burpee','Full Body','Bodyweight')
-on conflict do nothing;
 create table public.workout_plans (
   id uuid primary key default gen_random_uuid(), user_id uuid not null references auth.users(id) on delete cascade,
   name text not null, description text not null default '', created_at timestamptz not null default now(), updated_at timestamptz not null default now()
